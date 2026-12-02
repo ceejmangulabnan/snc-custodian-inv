@@ -48,37 +48,32 @@
                 :to="stat.to"
                 class="group relative flex flex-col overflow-hidden rounded-3xl border border-green-100 bg-white p-5 shadow-sm transition-all hover:-translate-y-0.5 hover:border-green-200 hover:shadow-lg dark:border-slate-700 dark:bg-slate-900 dark:hover:border-green-800"
             >
-                <div
-                    class="relative flex flex-1 items-start justify-between gap-4 pb-4"
-                >
-                    <div>
-                        <p
-                            class="text-sm font-medium text-slate-500 dark:text-slate-400"
-                        >
-                            {{ stat.label }}
-                        </p>
+                <div class="pb-4">
+                    <div class="flex flex-1 items-start justify-between gap-4">
+                        <div>
+                            <p
+                                class="text-sm font-medium text-slate-500 dark:text-slate-400"
+                            >
+                                {{ stat.label }}
+                            </p>
 
-                        <p
-                            class="mt-1 text-3xl font-bold tracking-tight text-slate-900 dark:text-white"
+                            <p
+                                class="mt-1 text-3xl font-bold tracking-tight text-slate-900 dark:text-white"
+                            >
+                                {{ stat.value }}
+                            </p>
+                        </div>
+                        <div
+                            class="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-linear-to-br text-white shadow-lg"
+                            :class="stat.tint"
                         >
-                            {{ stat.value }}
-                        </p>
-
-                        <p
-                            class="mt-1 text-xs text-slate-500 dark:text-slate-400"
-                        >
-                            {{ stat.description }}
-                        </p>
+                            <UIcon :name="stat.icon" class="size-6" />
+                        </div>
                     </div>
-
-                    <div
-                        class="flex size-12 shrink-0 items-center justify-center rounded-2xl bg-linear-to-br text-white shadow-lg"
-                        :class="stat.tint"
-                    >
-                        <UIcon :name="stat.icon" class="size-6" />
-                    </div>
+                    <p class="text-xs text-slate-500 dark:text-slate-400">
+                        {{ stat.description }}
+                    </p>
                 </div>
-
                 <div
                     class="mt-auto flex items-end gap-1.5 border-t border-green-100 pt-4 text-sm font-medium text-green-600 dark:border-slate-700 dark:text-green-400"
                 >
@@ -270,6 +265,7 @@
         </div>
     </div>
 </template>
+
 <script setup lang="ts">
 import type { InventoryItem } from '#shared/types/inventory'
 import { sampleInventory as sampleInventoryData } from '#shared/data/inventory'
@@ -334,10 +330,12 @@ const { data: recentTransactions, refresh: refreshRecentTransactions } =
         strapi.get<{ data: StrapiRecentTransaction[] }>('/transactions', {
             populate: 'custodian',
             sort: 'createdAt:desc',
-            pagination: { limit: 5 },
+            'pagination[start]': 0,
+            'pagination[limit]': 10,
         })
     )
 
+console.log('Recent Transactions: ', recentTransactions.value)
 const recentOrders = computed<RecentOrder[]>(() =>
     (recentTransactions.value?.data ?? []).map((transaction) => ({
         id: transaction.id,
@@ -351,14 +349,14 @@ const { data: transactionCount, refresh: refreshTransactionCount } =
     await useAsyncData('dashboard-transaction-count', () =>
         strapi.get<{ meta: { pagination: { total: number } } }>(
             '/transactions',
-            { pagination: { limit: 1 } }
+            { 'pagination[limit]': 1 }
         )
     )
 
 const { data: auditLogCount, refresh: refreshAuditLogCount } =
     await useAsyncData('dashboard-audit-log-count', () =>
         strapi.get<{ meta: { pagination: { total: number } } }>('/audit-logs', {
-            pagination: { limit: 1 },
+            'pagination[limit]': 1,
         })
     )
 

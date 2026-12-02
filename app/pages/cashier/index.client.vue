@@ -386,7 +386,7 @@ const {
 } = await useAsyncData('cashierRecentTransactions', () =>
     strapi.get<{ data: RecentTransaction[] }>('/transactions/cashier', {
         sort: 'createdAt:desc',
-        pagination: { limit: 5 },
+        'pagination[limit]': 5,
     })
 )
 

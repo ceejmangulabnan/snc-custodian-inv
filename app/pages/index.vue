@@ -379,7 +379,7 @@ const { data: recentTransactions, refresh: refreshRecent } = await useAsyncData(
         strapi.get<{ data: StrapiRecentTransaction[] }>('/transactions', {
             populate: 'custodian',
             sort: 'createdAt:desc',
-            pagination: { limit: 5 },
+            'pagination[limit]': 5,
         })
 )
 
@@ -443,7 +443,7 @@ async function onIssueSubmitted() {
         strapi.get<{ data: StrapiRecentTransaction[] }>('/transactions', {
             populate: 'custodian',
             sort: 'createdAt:desc',
-            pagination: { limit: 5 },
+            'pagination[limit]': 5,
         }),
     ])
     statsResponse.value = stats
