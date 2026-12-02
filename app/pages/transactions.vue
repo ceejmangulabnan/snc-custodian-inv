@@ -161,16 +161,18 @@
 
             <!-- Table -->
             <UTable
+                v-model:sorting="sorting"
+                v-model:pagination="pagination"
+                v-model:expanded="expandedRows"
                 :data="transactions"
                 :columns="columns"
                 :loading="pending"
                 :pagination-options="{ manualPagination: true }"
                 :sorting-options="{ manualSorting: false }"
-                v-model:sorting="sorting"
-                v-model:pagination="pagination"
-                v-model:expanded="expandedRows"
                 :empty="'No transactions match your filters.'"
+                :ui="{ tr: 'cursor-pointer' }"
                 class="flex-1"
+                @select="onRowSelect"
             >
                 <template #expand-cell="{ row }">
                     <UButton
@@ -338,7 +340,12 @@
                                 <p
                                     class="mt-0.5 text-sm text-slate-500 dark:text-slate-400"
                                 >
-                                    Requested by
+                                    {{
+                                        transactionTypeLabel(
+                                            detailTransaction?.type
+                                        )
+                                    }}
+                                    · Recorded by
                                     {{
                                         detailTransaction?.custodian
                                             ?.username ?? 'Unknown'
@@ -366,6 +373,31 @@
                     </div>
 
                     <div class="mt-4 min-h-0 flex-1 overflow-y-auto pr-1">
+                        <div
+                            v-if="detailTransaction && detailFields.length"
+                            class="mt-4 grid grid-cols-1 gap-3 rounded-2xl border border-green-100 bg-green-50/40 p-4 sm:grid-cols-2 dark:border-slate-700/80 dark:bg-slate-800/40"
+                        >
+                            <div
+                                v-for="field in detailFields"
+                                :key="field.label"
+                            >
+                                <p
+                                    class="text-xs font-medium text-slate-500 dark:text-slate-400"
+                                >
+                                    {{ field.label }}
+                                </p>
+
+                                <p
+                                    class="mt-0.5 text-sm font-semibold text-slate-800 dark:text-slate-200"
+                                    :class="{
+                                        'font-mono': field.mono,
+                                    }"
+                                >
+                                    {{ field.value }}
+                                </p>
+                            </div>
+                        </div>
+
                         <p
                             v-if="detailTransaction?.notes"
                             class="mt-4 rounded-2xl border border-green-100 bg-green-50/60 p-4 text-sm text-slate-600 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300"
@@ -374,13 +406,44 @@
                         </p>
 
                         <div class="mt-6">
-                            <h3
-                                class="text-sm font-semibold text-slate-700 dark:text-slate-200"
+                            <div
+                                class="flex flex-wrap items-center justify-between gap-2"
                             >
-                                Line Items
-                            </h3>
+                                <h3
+                                    class="text-sm font-semibold text-slate-700 dark:text-slate-200"
+                                >
+                                    Line Items
+                                </h3>
+
+                                <span
+                                    class="text-xs text-slate-500 dark:text-slate-400"
+                                >
+                                    {{ detailTotalQty }} unit{{
+                                        detailTotalQty === 1 ? '' : 's'
+                                    }}
+                                    across
+                                    {{ detailTransaction?.items?.length ?? 0 }}
+                                    line{{
+                                        (detailTransaction?.items?.length ??
+                                            0) === 1
+                                            ? ''
+                                            : 's'
+                                    }}
+                                </span>
+                            </div>
+
+                            <p
+                                v-if="
+                                    !detailTransaction?.items ||
+                                    detailTransaction.items.length === 0
+                                "
+                                class="mt-3 rounded-2xl border-2 border-dashed border-green-100 py-6 text-center text-sm text-slate-400 dark:border-slate-700 dark:text-slate-500"
+                            >
+                                No line items recorded.
+                            </p>
 
                             <ul
+                                v-else
                                 class="mt-3 divide-y divide-green-100 overflow-hidden rounded-2xl border border-green-100 dark:divide-slate-700 dark:border-slate-700"
                             >
                                 <li
@@ -452,7 +515,7 @@
 <script setup lang="ts">
 import type { TableColumn } from '@nuxt/ui'
 import type { DropdownMenuItem } from '#ui/types'
-import type { SortingState, ExpandedState } from '@tanstack/vue-table'
+import type { SortingState, ExpandedState, Row } from '@tanstack/vue-table'
 
 interface StrapiTransactionItem {
     id: number
@@ -466,11 +529,23 @@ interface StrapiTransactionItem {
     } | null
 }
 
+type TransactionType = 'SALE' | 'DEPARTMENT_SUPPLY' | 'DEPARTMENT_BORROW'
+
 interface StrapiTransaction {
     id: number
     documentId: string
+    type?: TransactionType | null
     orderStatus: 'Pending' | 'Completed' | 'Voided'
     notes?: string | null
+    departmentName?: string | null
+    borrowerName?: string | null
+    returnDate?: string | null
+    isReturned?: boolean | null
+    receiptNumber?: string | null
+    studentIdNumber?: string | null
+    studentName?: string | null
+    purchaseDate?: string | null
+    total?: number | string | null
     custodian: {
         id: number
         username: string
@@ -478,6 +553,7 @@ interface StrapiTransaction {
     } | null
     items: StrapiTransactionItem[]
     createdAt: string
+    updatedAt?: string
 }
 
 interface TransactionRow {
@@ -743,6 +819,13 @@ const statusIcon = (value: TransactionRow['status']): string => {
     return 'i-lucide-hourglass'
 }
 
+function transactionTypeLabel(type?: TransactionType | null): string {
+    if (type === 'SALE') return 'Sale'
+    if (type === 'DEPARTMENT_SUPPLY') return 'Department Supply'
+    if (type === 'DEPARTMENT_BORROW') return 'Department Borrow'
+    return 'Transaction'
+}
+
 function formatDate(iso: string): string {
     return new Intl.DateTimeFormat('en-US', {
         month: 'short',
@@ -751,6 +834,13 @@ function formatDate(iso: string): string {
         hour: 'numeric',
         minute: '2-digit',
     }).format(new Date(iso))
+}
+
+function formatTotal(value: number | string | null | undefined): string {
+    if (value == null) return '—'
+
+    const amount = Number(value)
+    return Number.isFinite(amount) ? `₱${amount.toFixed(2)}` : String(value)
 }
 
 const columns: TableColumn<TransactionRow>[] = [
@@ -854,4 +944,102 @@ function openDetail(transaction: StrapiTransaction) {
     detailTransaction.value = transaction
     detailOpen.value = true
 }
+
+function onRowSelect(_event: Event, row: Row<TransactionRow>) {
+    const transaction = findStrapiTransactionById(row.original.id)
+    if (transaction) {
+        openDetail(transaction)
+    }
+}
+
+interface DetailField {
+    label: string
+    value: string
+    mono?: boolean
+}
+
+const detailFields = computed<DetailField[]>(() => {
+    const transaction = detailTransaction.value
+    if (!transaction) return []
+
+    const fields: DetailField[] = []
+
+    if (transaction.departmentName) {
+        fields.push({
+            label: 'Department',
+            value: transaction.departmentName,
+        })
+    }
+
+    if (transaction.borrowerName) {
+        fields.push({
+            label: 'Borrower / Recipient',
+            value: transaction.borrowerName,
+        })
+    }
+
+    if (transaction.returnDate) {
+        fields.push({
+            label: 'Expected Return',
+            value: formatDate(transaction.returnDate),
+        })
+        fields.push({
+            label: 'Return Status',
+            value: transaction.isReturned ? 'Returned' : 'Not yet returned',
+        })
+    }
+
+    if (transaction.receiptNumber) {
+        fields.push({
+            label: 'Receipt Number',
+            value: transaction.receiptNumber,
+            mono: true,
+        })
+    }
+
+    if (transaction.studentName) {
+        fields.push({
+            label: 'Student Name',
+            value: transaction.studentName,
+        })
+    }
+
+    if (transaction.studentIdNumber) {
+        fields.push({
+            label: 'Student ID Number',
+            value: transaction.studentIdNumber,
+            mono: true,
+        })
+    }
+
+    if (transaction.purchaseDate) {
+        fields.push({
+            label: 'Purchase Date',
+            value: formatDate(transaction.purchaseDate),
+        })
+    }
+
+    if (transaction.total != null) {
+        fields.push({
+            label: 'Total',
+            value: formatTotal(transaction.total),
+        })
+    }
+
+    if (transaction.updatedAt) {
+        fields.push({
+            label: 'Last Updated',
+            value: formatDate(transaction.updatedAt),
+        })
+    }
+
+    return fields
+})
+
+const detailTotalQty = computed(() =>
+    (detailTransaction.value?.items ?? []).reduce(
+        (sum, line) => sum + line.qtyPulled,
+        0
+    )
+)
 </script>

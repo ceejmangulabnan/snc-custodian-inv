@@ -115,10 +115,67 @@
                         class="hidden w-px bg-green-100 dark:bg-slate-700 lg:block"
                     />
 
-                    <!-- Right column: cart + notes -->
+                    <!-- Right column: details + cart + notes -->
                     <div
                         class="flex shrink flex-col gap-4 overflow-y-auto border-t border-green-100 py-4 px-2 lg:min-h-0 lg:w-md lg:flex-1 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0 dark:border-slate-700"
                     >
+                        <div class="space-y-3">
+                            <p
+                                class="text-xs font-semibold tracking-wide text-slate-500 uppercase dark:text-slate-400"
+                            >
+                                Transaction Details
+                            </p>
+
+                            <UFormField label="Type" required>
+                                <USelect
+                                    v-model="issueType"
+                                    :items="transactionTypeOptions"
+                                    class="w-full"
+                                />
+                            </UFormField>
+
+                            <UFormField
+                                label="Department"
+                                required
+                                :error="fieldErrors.departmentName"
+                            >
+                                <UInput
+                                    v-model="issueDepartmentName"
+                                    class="w-full"
+                                    icon="i-lucide-building-2"
+                                    placeholder="e.g. Registrar's Office"
+                                    autocomplete="off"
+                                />
+                            </UFormField>
+
+                            <UFormField
+                                label="Borrower / Recipient"
+                                required
+                                :error="fieldErrors.borrowerName"
+                            >
+                                <UInput
+                                    v-model="issueBorrowerName"
+                                    class="w-full"
+                                    icon="i-lucide-user"
+                                    placeholder="Full name"
+                                    autocomplete="off"
+                                />
+                            </UFormField>
+
+                            <UFormField
+                                v-if="issueType === 'DEPARTMENT_BORROW'"
+                                label="Expected Return Date & Time"
+                                required
+                                :error="fieldErrors.returnDate"
+                            >
+                                <UInput
+                                    v-model="issueReturnDate"
+                                    type="datetime-local"
+                                    class="w-full"
+                                />
+                            </UFormField>
+                        </div>
+
                         <div
                             v-if="cartLines.length"
                             class="overflow-hidden rounded-2xl border border-green-100 dark:border-slate-700"
@@ -209,8 +266,8 @@
                             </label>
 
                             <UTextarea
-                                class="w-full"
                                 v-model="issueNotes"
+                                class="w-full"
                                 placeholder="Who is this for, or what is it for?"
                                 :rows="2"
                                 :maxrows="4"
@@ -287,6 +344,16 @@ interface RequestableItem {
     unit: string
 }
 
+type DepartmentTransactionType = 'DEPARTMENT_SUPPLY' | 'DEPARTMENT_BORROW'
+
+const transactionTypeOptions: {
+    label: string
+    value: DepartmentTransactionType
+}[] = [
+    { label: 'Department supply', value: 'DEPARTMENT_SUPPLY' },
+    { label: 'Department borrow', value: 'DEPARTMENT_BORROW' },
+]
+
 const props = defineProps<{
     open: boolean
 }>()
@@ -308,6 +375,45 @@ const loadingCatalog = ref(false)
 const issueCatalog = ref<RequestableItem[]>([])
 const issueCart = ref<Record<number, number>>({})
 const issueCartOrder = ref<number[]>([])
+const issueType = ref<DepartmentTransactionType>('DEPARTMENT_SUPPLY')
+const issueDepartmentName = ref('')
+const issueBorrowerName = ref('')
+const issueReturnDate = ref('')
+const fieldErrors = reactive({
+    departmentName: undefined as string | undefined,
+    borrowerName: undefined as string | undefined,
+    returnDate: undefined as string | undefined,
+})
+
+function clearFieldErrors() {
+    fieldErrors.departmentName = undefined
+    fieldErrors.borrowerName = undefined
+    fieldErrors.returnDate = undefined
+}
+
+watch(issueDepartmentName, () => {
+    if (fieldErrors.departmentName) {
+        fieldErrors.departmentName = undefined
+    }
+})
+
+watch(issueBorrowerName, () => {
+    if (fieldErrors.borrowerName) {
+        fieldErrors.borrowerName = undefined
+    }
+})
+
+watch(issueReturnDate, () => {
+    if (fieldErrors.returnDate) {
+        fieldErrors.returnDate = undefined
+    }
+})
+
+watch(issueType, () => {
+    if (fieldErrors.returnDate && issueType.value !== 'DEPARTMENT_BORROW') {
+        fieldErrors.returnDate = undefined
+    }
+})
 
 /*
 |--------------------------------------------------------------------------
@@ -323,6 +429,10 @@ function saveDraft() {
         cart: issueCart.value,
         cartOrder: issueCartOrder.value,
         notes: issueNotes.value,
+        type: issueType.value,
+        departmentName: issueDepartmentName.value,
+        borrowerName: issueBorrowerName.value,
+        returnDate: issueReturnDate.value,
         savedAt: Date.now(),
     }
     localStorage.setItem(DRAFT_KEY, JSON.stringify(data))
@@ -336,6 +446,10 @@ function loadDraft(): boolean {
             cart: Record<number, number>
             cartOrder: number[]
             notes: string
+            type?: DepartmentTransactionType
+            departmentName?: string
+            borrowerName?: string
+            returnDate?: string
             savedAt: number
         }
         if (Date.now() - data.savedAt > DRAFT_TTL_MS) {
@@ -346,6 +460,10 @@ function loadDraft(): boolean {
         issueCart.value = data.cart
         issueCartOrder.value = data.cartOrder
         issueNotes.value = data.notes ?? ''
+        issueType.value = data.type ?? 'DEPARTMENT_SUPPLY'
+        issueDepartmentName.value = data.departmentName ?? ''
+        issueBorrowerName.value = data.borrowerName ?? ''
+        issueReturnDate.value = data.returnDate ?? ''
         return true
     } catch {
         localStorage.removeItem(DRAFT_KEY)
@@ -358,7 +476,15 @@ function clearDraft() {
 }
 
 watch(
-    [issueCart, issueCartOrder, issueNotes],
+    [
+        issueCart,
+        issueCartOrder,
+        issueNotes,
+        issueType,
+        issueDepartmentName,
+        issueBorrowerName,
+        issueReturnDate,
+    ],
     () => {
         if (!props.open) return
         if (issueCartOrder.value.length === 0) {
@@ -409,7 +535,12 @@ watch(
             issueNotes.value = ''
             issueCart.value = {}
             issueCartOrder.value = []
+            issueType.value = 'DEPARTMENT_SUPPLY'
+            issueDepartmentName.value = ''
+            issueBorrowerName.value = ''
+            issueReturnDate.value = ''
         }
+        clearFieldErrors()
 
         if (issueCatalog.value.length === 0) {
             loadIssueCatalog()
@@ -451,9 +582,11 @@ function addToCart(item: RequestableItem) {
 }
 
 function removeFromCart(itemId: number) {
-    const next = { ...issueCart.value }
-    delete next[itemId]
-    issueCart.value = next
+    issueCart.value = Object.fromEntries(
+        Object.entries(issueCart.value).filter(
+            ([id]) => Number(id) !== itemId
+        )
+    )
     issueCartOrder.value = issueCartOrder.value.filter((id) => id !== itemId)
 }
 
@@ -490,6 +623,57 @@ const cartTotalQty = computed(() =>
 |--------------------------------------------------------------------------
 */
 
+function validateTransactionDetails(): {
+    type: DepartmentTransactionType
+    departmentName: string
+    borrowerName: string
+    returnDate?: string
+} | null {
+    clearFieldErrors()
+
+    const departmentName = issueDepartmentName.value.trim()
+    const borrowerName = issueBorrowerName.value.trim()
+
+    if (!departmentName) {
+        fieldErrors.departmentName = 'Department name is required.'
+    }
+
+    if (!borrowerName) {
+        fieldErrors.borrowerName =
+            'Borrower or recipient name is required.'
+    }
+
+    let returnDate: string | undefined
+    if (issueType.value === 'DEPARTMENT_BORROW') {
+        const rawReturnDate = issueReturnDate.value.trim()
+        const timestamp = Date.parse(rawReturnDate)
+
+        if (!rawReturnDate || Number.isNaN(timestamp)) {
+            fieldErrors.returnDate =
+                'A valid expected return date is required for borrowed items.'
+        } else {
+            returnDate = new Date(timestamp).toISOString()
+        }
+    }
+
+    const firstError =
+        fieldErrors.departmentName ??
+        fieldErrors.borrowerName ??
+        fieldErrors.returnDate
+
+    if (firstError) {
+        issueError.value = firstError
+        return null
+    }
+
+    return {
+        type: issueType.value,
+        departmentName,
+        borrowerName,
+        ...(returnDate ? { returnDate } : {}),
+    }
+}
+
 async function submitIssue() {
     if (issuing.value) return
 
@@ -506,11 +690,15 @@ async function submitIssue() {
         }
     }
 
+    const details = validateTransactionDetails()
+    if (!details) return
+
     issuing.value = true
     issueError.value = ''
 
     try {
         await strapi.post('/transactions/issue', {
+            ...details,
             items: lines.map((line) => ({
                 item: line.itemId,
                 qtyPulled: line.qty,
@@ -548,11 +736,15 @@ async function submitRequest() {
         }
     }
 
+    const details = validateTransactionDetails()
+    if (!details) return
+
     requesting.value = true
     issueError.value = ''
 
     try {
         await strapi.post('/transactions/request', {
+            ...details,
             items: lines.map((line) => ({
                 item: line.itemId,
                 qtyPulled: line.qty,
