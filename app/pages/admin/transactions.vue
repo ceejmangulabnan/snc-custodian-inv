@@ -136,7 +136,7 @@
                     <UInput
                         v-model="search"
                         icon="i-lucide-search"
-                        placeholder="Search by ID, item, notes..."
+                        placeholder="Search all transaction details..."
                         size="lg"
                         class="w-full sm:w-72"
                     />
@@ -159,12 +159,28 @@
                 :columns="columns"
                 :loading="pending"
                 :pagination-options="{ manualPagination: true }"
-                :sorting-options="{ manualSorting: false }"
+                :sorting-options="{ manualSorting: true }"
                 :empty="'No transactions match your filters.'"
                 :ui="{ tr: 'cursor-pointer' }"
                 class="flex-1"
                 @select="onRowSelect"
             >
+                <template #id-header="{ column }">
+                    <SortableTableHeader :column="column" label="ID" />
+                </template>
+
+                <template #date-header="{ column }">
+                    <SortableTableHeader :column="column" label="Date" />
+                </template>
+
+                <template #custodian-header="{ column }">
+                    <SortableTableHeader :column="column" label="Custodian" />
+                </template>
+
+                <template #status-header="{ column }">
+                    <SortableTableHeader :column="column" label="Status" />
+                </template>
+
                 <template #expand-cell="{ row }">
                     <UButton
                         :icon="
@@ -788,7 +804,7 @@ onUnmounted(() => {
 })
 
 const status = ref('all')
-const sorting = ref<SortingState>([])
+const sorting = ref<SortingState>([{ id: 'date', desc: true }])
 const expandedRows = ref<ExpandedState>({})
 
 const pagination = ref({ pageIndex: 0, pageSize: 10 })
@@ -839,12 +855,51 @@ function buildTransactionQuery(): Record<string, unknown> {
 
     const query = searchQuery.value
     if (query) {
-        params['filters[$or][0][items][item][name][$containsi]'] = query
-        params['filters[$or][1][notes][$containsi]'] = query
+        const searchableFields: string[][] = [
+            ['type'],
+            ['orderStatus'],
+            ['notes'],
+            ['departmentName'],
+            ['borrowerName'],
+            ['receiptNumber'],
+            ['studentIdNumber'],
+            ['studentName'],
+            ['purchaseDate'],
+            ['returnDate'],
+            ['isReturned'],
+            ['total'],
+            ['createdAt'],
+            ['updatedAt'],
+            ['custodian', 'username'],
+            ['custodian', 'email'],
+            ['items', 'item', 'name'],
+            ['items', 'item', 'sku'],
+            ['items', 'item', 'unit'],
+            ['items', 'qtyPulled'],
+            ['items', 'unitPrice'],
+            ['items', 'lineTotal'],
+        ]
+
+        let filterIndex = 0
+
+        for (const path of searchableFields) {
+            const key = path.map((part) => `[${part}]`).join('')
+            params[`filters[$or][${filterIndex}]${key}[$containsi]`] =
+                query
+            filterIndex += 1
+        }
+
+        // Let "department supply" match the DEPARTMENT_SUPPLY enum value.
+        const typeQuery = query.replace(/\s+/g, '_')
+        if (typeQuery !== query) {
+            params[`filters[$or][${filterIndex}][type][$containsi]`] =
+                typeQuery
+            filterIndex += 1
+        }
 
         const maybeId = Number(query)
         if (Number.isInteger(maybeId) && maybeId > 0) {
-            params['filters[$or][2][id][$eq]'] = maybeId
+            params[`filters[$or][${filterIndex}][id][$eq]`] = maybeId
         }
     }
 
@@ -852,18 +907,23 @@ function buildTransactionQuery(): Record<string, unknown> {
         params['filters[orderStatus][$eq]'] = status.value
     }
 
-    if (sorting.value.length) {
-        params.sort = sorting.value
-            .map((s) => {
-                const fieldMap: Record<string, string> = {
-                    status: 'orderStatus',
-                    custodian: 'custodian.username',
-                }
-                const field = fieldMap[s.id] ?? s.id
-                return `${field}${s.desc ? ':desc' : ''}`
-            })
-            .join(',')
+    const fieldMap: Record<string, string> = {
+        id: 'id',
+        date: 'createdAt',
+        status: 'orderStatus',
+        custodian: 'custodian.username',
     }
+
+    const sort = sorting.value.length
+        ? sorting.value
+              .map((s) => {
+                  const field = fieldMap[s.id] ?? s.id
+                  return `${field}${s.desc ? ':desc' : ''}`
+              })
+              .join(',')
+        : 'createdAt:desc'
+
+    params.sort = sort
 
     return params
 }
@@ -1039,14 +1099,17 @@ const columns: TableColumn<TransactionRow>[] = [
     {
         accessorKey: 'id',
         header: 'ID',
+        enableSorting: true,
     },
     {
         accessorKey: 'date',
         header: 'Date',
+        enableSorting: true,
     },
     {
         accessorKey: 'custodian',
         header: 'Custodian',
+        enableSorting: true,
     },
     {
         accessorKey: 'itemCount',
@@ -1059,8 +1122,9 @@ const columns: TableColumn<TransactionRow>[] = [
         enableSorting: false,
     },
     {
-        id: 'status',
+        accessorKey: 'status',
         header: 'Status',
+        enableSorting: true,
     },
     {
         id: 'notes',
