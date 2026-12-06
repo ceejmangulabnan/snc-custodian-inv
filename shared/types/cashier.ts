@@ -37,6 +37,11 @@ export interface Receipt {
     lines: ReceiptLine[]
 }
 
+export interface CartLine {
+    item: SaleItem
+    qty: number
+}
+
 export interface CartExposed {
     cartQty: (itemId: number) => number
     addToCart: (item: SaleItem) => void
