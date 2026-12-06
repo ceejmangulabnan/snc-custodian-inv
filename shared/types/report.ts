@@ -25,6 +25,13 @@ export interface SalesReportSummary {
     cashiers: number
 }
 
+export interface SalesReportStat {
+    label: string
+    value: number | string
+    subtitle: string
+    numeric: boolean
+}
+
 export interface SalesReportCashierRow {
     id: number | null
     username: string

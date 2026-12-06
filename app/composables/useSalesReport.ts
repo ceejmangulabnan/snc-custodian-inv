@@ -1,72 +1,24 @@
+import type { TableColumn } from '@nuxt/ui'
 import type { SortingState } from '@tanstack/vue-table'
 import type {
     ReportRange,
     SalesReportDetailRow,
     SalesReportQuery,
     SalesReportResponse,
+    SalesReportStat,
 } from '#shared/types/report'
+import {
+    formatMoney,
+    parseDateInput,
+    reportDateKey,
+    toDateInput,
+    toMonthInput,
+} from '~/utils/report-format'
 
 export type ReportPeriodMode = 'monthly' | 'yearly' | 'manual'
-export type PdfOrientation = 'landscape' | 'portrait'
-export type PdfExportMode = 'download' | 'preview'
-
-function toDateInput(date: Date): string {
-    const month = String(date.getMonth() + 1).padStart(2, '0')
-    const day = String(date.getDate()).padStart(2, '0')
-    return `${date.getFullYear()}-${month}-${day}`
-}
-
-function toMonthInput(date: Date): string {
-    const month = String(date.getMonth() + 1).padStart(2, '0')
-    return `${date.getFullYear()}-${month}`
-}
-
-function parseDateInput(value: string, endOfDay: boolean): Date {
-    const [year, month, day] = value.split('-').map(Number)
-    if (!year || !month || !day) {
-        const today = new Date()
-        return endOfDay
-            ? new Date(
-                  today.getFullYear(),
-                  today.getMonth(),
-                  today.getDate(),
-                  23,
-                  59,
-                  59,
-                  999
-              )
-            : new Date(today.getFullYear(), today.getMonth(), today.getDate())
-    }
-
-    return endOfDay
-        ? new Date(year, month - 1, day, 23, 59, 59, 999)
-        : new Date(year, month - 1, day)
-}
-
-export function formatMoney(value: number | null | undefined): string {
-    if (value == null) {
-        return '—'
-    }
-    return '₱' + value.toFixed(2)
-}
-
-export function formatDateTime(iso: string | null | undefined): string {
-    if (!iso || Number.isNaN(Date.parse(iso))) {
-        return '—'
-    }
-
-    return new Intl.DateTimeFormat('en-US', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit',
-    }).format(new Date(iso))
-}
 
 export function useSalesReport() {
     const strapi = useStrapi()
-    const toast = useToast()
     const today = new Date()
 
     const periodMode = ref<ReportPeriodMode>('monthly')
@@ -157,8 +109,14 @@ export function useSalesReport() {
             JSON.stringify(computeRange()) !==
             JSON.stringify(appliedRange.value)
     )
+    const invalidRange = computed(
+        () =>
+            periodMode.value === 'manual' &&
+            manualStart.value > manualEnd.value
+    )
     const sorting = ref<SortingState>([])
     const pagination = ref({ pageIndex: 0, pageSize: 10 })
+    const pageSizeOptions = [10, 20, 50]
 
     const page = computed({
         get: () => pagination.value.pageIndex + 1,
@@ -225,237 +183,132 @@ export function useSalesReport() {
         pagination.value = { ...pagination.value, pageIndex: 0 }
     }
 
-    const exportPending = ref(false)
+    /* -------------------------------------------------------------------- */
+    /* Presentation state                                                   */
+    /* -------------------------------------------------------------------- */
 
-    async function exportCsv() {
-        exportPending.value = true
-        try {
-            const response = await strapi.get<SalesReportResponse>(
-                '/reports/sales',
-                { ...buildQuery(true) }
-            )
-            const rows = response.detail.rows.map((row) => {
-                const lines = row.lines
-                    .map((line) => `${line.qtyPulled} × ${line.name}`)
-                    .join('; ')
+    const reportId = computed(() => {
+        const range = appliedRange.value
+        return `CSR-${reportDateKey(range.start, range.tzOffsetMinutes)}-${reportDateKey(range.end, range.tzOffsetMinutes)}`
+    })
 
-                return [
-                    row.receiptNumber ?? '',
-                    formatDateTime(row.effectiveDate),
-                    row.studentName ?? '',
-                    row.studentIdNumber ?? '',
-                    lines,
-                    row.lines.reduce((sum, line) => sum + line.qtyPulled, 0),
-                    row.total ?? '',
-                    row.notes ?? '',
-                ]
-            })
+    const stats = computed<SalesReportStat[]>(() => {
+        const summary = report.value?.summary
+        const students = summary?.students ?? 0
 
-            downloadCsv(
-                `sales-report-${toDateInput(new Date(appliedRange.value.start))}-to-${toDateInput(new Date(appliedRange.value.end))}.csv`,
-                [
-                    'Receipt #',
-                    'Purchase Date',
-                    'Student',
-                    'Student ID',
-                    'Items',
-                    'Units',
-                    'Total',
-                    'Notes',
-                ],
-                rows
-            )
+        return [
+            {
+                label: 'Completed Sales',
+                value: summary?.sales ?? '—',
+                subtitle: `${students} student${students === 1 ? '' : 's'}`,
+                numeric: false,
+            },
+            {
+                label: 'Units Sold',
+                value: summary?.units ?? '—',
+                subtitle: '',
+                numeric: true,
+            },
+            {
+                label: 'Gross Revenue (₱)',
+                value: formatMoney(summary?.revenue),
+                subtitle: '',
+                numeric: true,
+            },
+            {
+                label: 'Average Sale (₱)',
+                value: formatMoney(summary?.averageSale),
+                subtitle: '',
+                numeric: true,
+            },
+        ]
+    })
 
-            toast.add({
-                title: 'Report exported',
-                description: `${rows.length} sale${rows.length === 1 ? '' : 's'} written to CSV.`,
-                color: 'success',
-            })
-        } catch (exportError) {
-            toast.add({
-                title: 'Could not export report',
-                description:
-                    (exportError as Error).message || 'Please try again.',
-                color: 'error',
-            })
-        } finally {
-            exportPending.value = false
-        }
-    }
+    const visibleRows = computed(() => report.value?.detail.rows ?? [])
+    const visibleUnits = computed(() =>
+        visibleRows.value.reduce(
+            (sum, row) =>
+                sum +
+                row.lines.reduce(
+                    (lineSum, line) => lineSum + line.qtyPulled,
+                    0
+                ),
+            0
+        )
+    )
+    const visibleTotal = computed(() =>
+        visibleRows.value.reduce((sum, row) => sum + (row.total ?? 0), 0)
+    )
 
-    const pdfRows = ref<SalesReportDetailRow[]>([])
-    const pdfPending = ref(false)
-    const pdfOrientation = ref<PdfOrientation>('portrait')
-
-    async function exportPdf(
-        element: HTMLElement | null,
-        mode: PdfExportMode = 'download'
-    ) {
-        if (!element) {
-            toast.add({
-                title: 'Could not generate PDF',
-                description: 'The report layout is not ready yet.',
-                color: 'error',
-            })
-            return
-        }
-
-        // Open the tab synchronously so the browser does not block the popup
-        // after the async fetch/capture work finishes.
-        const previewWindow =
-            mode === 'preview' ? window.open('', '_blank') : null
-        if (mode === 'preview' && !previewWindow) {
-            toast.add({
-                title: 'Could not open preview',
-                description: 'Allow pop-ups for this site and try again.',
-                color: 'error',
-            })
-            return
-        }
-
-        pdfPending.value = true
-        try {
-            // Like CSV, the PDF includes every sale in the selected range,
-            // not just the current detail-table page.
-            const response = await strapi.get<SalesReportResponse>(
-                '/reports/sales',
-                { ...buildQuery(true) }
-            )
-            pdfRows.value = response.detail.rows
-            await nextTick()
-
-            // The report header includes the brand logo; wait for it so the
-            // capture never paints a placeholder box.
-            await Promise.all(
-                Array.from(element.querySelectorAll('img')).map((image) =>
-                    image.complete
-                        ? Promise.resolve()
-                        : new Promise<void>((resolve) => {
-                              image.addEventListener('load', () => resolve(), {
-                                  once: true,
-                              })
-                              image.addEventListener('error', () => resolve(), {
-                                  once: true,
-                              })
-                          })
-                )
-            )
-
-            const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
-                import('html2canvas-pro'),
-                import('jspdf'),
-            ])
-
-            // Cap the capture scale so long reports never exceed canvas limits.
-            const scale = Math.min(
-                2,
-                30_000 / Math.max(element.scrollHeight, 1)
-            )
-            const canvas = await html2canvas(element, {
-                scale,
-                backgroundColor: '#ffffff',
-                useCORS: true,
-                logging: false,
-                windowWidth: Math.max(element.scrollWidth, 800),
-                windowHeight: element.scrollHeight,
-            })
-
-            const pdf = new jsPDF({
-                orientation: pdfOrientation.value,
-                unit: 'mm',
-                format: 'a4',
-                compress: true,
-            })
-
-            const margin = 8
-            const pageWidth = pdf.internal.pageSize.getWidth()
-            const pageHeight = pdf.internal.pageSize.getHeight()
-            const contentWidth = pageWidth - margin * 2
-            const contentHeight = pageHeight - margin * 2
-            const fullHeight = (canvas.height * contentWidth) / canvas.width
-
-            let offset = 0
-            let pages = 0
-
-            while (offset < fullHeight) {
-                const sliceHeight = Math.min(contentHeight, fullHeight - offset)
-                const sourceY = Math.round((offset / fullHeight) * canvas.height)
-                const sourceHeight = Math.min(
-                    canvas.height - sourceY,
-                    Math.ceil((sliceHeight / fullHeight) * canvas.height)
-                )
-
-                const pageCanvas = document.createElement('canvas')
-                pageCanvas.width = canvas.width
-                pageCanvas.height = sourceHeight
-                const context = pageCanvas.getContext('2d')
-                if (!context) {
-                    throw new Error('Canvas is not available')
-                }
-
-                context.fillStyle = '#ffffff'
-                context.fillRect(0, 0, pageCanvas.width, pageCanvas.height)
-                context.drawImage(
-                    canvas,
-                    0,
-                    sourceY,
-                    canvas.width,
-                    sourceHeight,
-                    0,
-                    0,
-                    canvas.width,
-                    sourceHeight
-                )
-
-                if (pages > 0) {
-                    pdf.addPage()
-                }
-
-                pdf.addImage(
-                    pageCanvas.toDataURL('image/jpeg', 0.92),
-                    'JPEG',
-                    margin,
-                    margin,
-                    contentWidth,
-                    sliceHeight,
-                    undefined,
-                    'FAST'
-                )
-
-                offset += sliceHeight
-                pages += 1
-            }
-
-            const filenameStart = toDateInput(new Date(appliedRange.value.start))
-            const filenameEnd = toDateInput(new Date(appliedRange.value.end))
-            const filename = `sales-report-${filenameStart}-to-${filenameEnd}.pdf`
-
-            if (previewWindow) {
-                const url = URL.createObjectURL(pdf.output('blob'))
-                previewWindow.location.href = url
-                previewWindow.focus()
-                window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
-            } else {
-                pdf.save(filename)
-            }
-
-            toast.add({
-                title: previewWindow ? 'PDF preview opened' : 'PDF generated',
-                description: `${pages} page${pages === 1 ? '' : 's'} ${previewWindow ? 'ready' : 'saved'}.`,
-                color: 'success',
-            })
-        } catch (pdfError) {
-            previewWindow?.close()
-            toast.add({
-                title: 'Could not generate PDF',
-                description:
-                    (pdfError as Error).message || 'Please try again.',
-                color: 'error',
-            })
-        } finally {
-            pdfPending.value = false
-        }
-    }
+    const detailColumns: TableColumn<SalesReportDetailRow>[] = [
+        {
+            accessorKey: 'receiptNumber',
+            id: 'receipt',
+            header: 'Receipt #',
+            footer: '',
+            meta: {
+                class: {
+                    th: 'whitespace-nowrap',
+                    td: 'whitespace-nowrap',
+                },
+            },
+        },
+        {
+            accessorKey: 'effectiveDate',
+            id: 'date',
+            header: 'Date',
+            meta: {
+                class: {
+                    th: 'whitespace-nowrap',
+                    td: 'whitespace-nowrap',
+                },
+            },
+        },
+        {
+            accessorKey: 'studentName',
+            id: 'student',
+            header: 'Student',
+        },
+        {
+            id: 'items',
+            header: 'Items',
+            enableSorting: false,
+        },
+        {
+            id: 'units',
+            header: 'Units',
+            enableSorting: false,
+            footer: '',
+            meta: {
+                class: {
+                    th: 'text-right whitespace-nowrap',
+                    td: 'text-right whitespace-nowrap',
+                },
+            },
+        },
+        {
+            accessorKey: 'total',
+            header: 'Total',
+            footer: '',
+            meta: {
+                class: {
+                    th: 'text-right whitespace-nowrap',
+                    td: 'text-right whitespace-nowrap',
+                },
+            },
+        },
+        {
+            accessorKey: 'notes',
+            header: 'Notes',
+            enableSorting: false,
+            meta: {
+                class: {
+                    td: 'hidden xl:table-cell whitespace-nowrap',
+                    th: 'hidden xl:table-cell whitespace-nowrap',
+                },
+            },
+        },
+    ]
 
     return {
         periodMode,
@@ -466,21 +319,23 @@ export function useSalesReport() {
         manualEnd,
         appliedRange,
         periodDirty,
+        invalidRange,
         search,
         sorting,
         pagination,
         page,
         pageSize,
+        pageSizeOptions,
         report,
         fetchError,
         pending,
-        exportPending,
-        pdfRows,
-        pdfPending,
-        pdfOrientation,
+        stats,
+        reportId,
+        detailColumns,
+        visibleUnits,
+        visibleTotal,
+        buildQuery,
         applyPeriod,
         refresh,
-        exportCsv,
-        exportPdf,
     }
 }
